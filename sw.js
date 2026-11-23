@@ -1,6 +1,6 @@
 // 서비스 워커: (1) 앱 파일을 저장해 오프라인에서도 열리게 하고,
 // (2) 응답에 교차 출처 격리 헤더를 붙여 WASM 멀티스레드(빠른 인식)를 켠다.
-const SHELL = 'shell-v2';      // 앱 화면 파일: 온라인이면 최신 것으로 갱신
+const SHELL = 'shell-v3';      // 앱 화면 파일: 온라인이면 최신 것으로 갱신
 const VENDOR = 'vendor-v1';    // 음성 인식 라이브러리: 버전이 폴더 이름에 고정돼 있어 한 번만 받음
 const FILES = ['./', './index.html', './worker.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
