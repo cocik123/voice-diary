@@ -39,6 +39,10 @@
 
   <button id="mic">🎤 말하기</button>
   <div id="status"></div>
+  <div class="row" id="dropInfo" style="display:none">
+    <span id="dropText" style="flex:1; font-size:14px; color:var(--sub)"></span>
+    <button id="forceAdd">그래도 넣기</button>
+  </div>
   <progress id="prog" max="100" value="0"></progress>
 
   <div id="header"></div>
@@ -69,6 +73,8 @@
       <li>말끝에 "시간도 입력해줘"라고 하면 그 줄 끝에 (2026.11.15 14:32)처럼 말한 날짜와 시각을 붙여요. 이 말만 따로 하면 마지막 줄에 붙여요.</li>
       <li>글상자에서 원하는 곳을 눌러 커서를 두면 다음에 말한 내용 한 번은 그 자리에 들어가요. 줄 끝에 두면 그 아래 새 줄로, 줄 맨 앞에 두면 그 위 새 줄로, 문장 중간에 두면 그 자리에 끼워 넣어요. 커서를 두지 않으면 맨 뒤에 추가돼요.</li>
       <li>"방금 거 지워"라고만 말하면 마지막 줄을 지워요.</li>
+      <li>잡음뿐일 때 인식 모델이 지어내는 "[구독 / 좋아요]", "시청해주셔서 감사합니다" 같은 헛것 문장은 자동으로 버려요. 실제로 한 말이었다면 [그래도 넣기]를 누르세요.</li>
+      <li>노래 가사나 주변 말소리는 내 말과 구분하지 못해요. 녹음할 때는 음악을 잠깐 멈추고, 폰을 입에서 10~20cm 거리에 두세요.</li>
       <li>내용은 날짜별로 이 기기에 자동 저장돼요. [전체 복사]는 날짜 줄을 빼고 내용만 복사해요.</li>
     </ul>
     <div class="row">
@@ -204,6 +210,34 @@ function stampFor(ms) {                 // -> "2026.11.15 14:32"
   const d = new Date(ms), p = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+
+// ---- 헛것 문장 걸러내기 ----
+// Whisper는 유튜브 자막으로 많이 학습돼서, 말이 없거나 잡음뿐이면 자막에 흔한 문장을 지어낸다.
+// 1) 괄호·음표로 감싼 부분: 자막에서 효과음·설명을 적는 형식이라 실제 말이 아님
+const BRACKET_RE = /[\[\(（【][^\]\)）】]*[\]\)）】]|♪+[^♪]*♪+|♪+/g;
+// 2) 문장 안에 섞여 나와도 지우는 자막 상투어 (일기에 쓸 일이 없는 긴 표현만)
+const STOCK_RE = [
+  /(끝까지\s*)?시청(해|하여|해\s*)?\s*주셔서\s*(정말\s*)?(감사|고맙)(합니다|드립니다|습니다)/g,
+  /구독\s*(과|와|,|\/|및)?\s*좋아요\s*(,|그리고)?\s*(알림\s*설정)?\s*(까지)?\s*(부탁(드립니다|드려요|해요)|눌러\s*주세요)?/g,
+  /(한글\s*)?자막\s*(제공|제작|by)\s*\S*/gi,
+  /다음\s*(영상|시간|주)에(서)?\s*(또\s*)?(만나요|뵙겠습니다|만나겠습니다)/g,
+];
+// 3) 줄 전체가 이것뿐일 때만 버리는 짧은 말 ("넷플릭스 구독 해지"처럼 문장 속에 있으면 그대로 둠)
+const ONLY_RE = /^(구독|좋아요|알림\s*설정|감사합니다|고맙습니다|안녕하세요|안녕히\s*계세요|[네예아음어으흠]+|[A-Z]{2,4}\s*뉴스\s*\S{2,4}입니다)(\s*(부탁드립니다|해\s*주세요))?$/i;
+
+function cleanHallucination(text) {     // { text: 남길 말, removed: 지운 조각들 }
+  const removed = [];
+  let s = text.replace(BRACKET_RE, m => { removed.push(m); return ' '; });
+  for (const re of STOCK_RE) s = s.replace(re, m => { removed.push(m.trim()); return ' '; });
+  // 같은 낱말이나 구절이 3번 넘게 연달아 나오면 한 번만 남김 (Whisper가 같은 말을 되풀이하며 멈추지 않는 현상)
+  // (띄어쓰기로 나뉜 낱말 단위만 본다. "하하하"처럼 한 낱말 안의 반복은 그대로 둠)
+  s = s.replace(/(?<=^|\s)((?:\S+\s+){0,3}?\S+)(?:\s+\1){2,}(?=\s|$)/g, (m, unit) => { removed.push(m); return unit; });
+  s = s.replace(/\s+/g, ' ').replace(/\s+([.,!?])/g, '$1').replace(/([.,!?])[.,!?]+/g, '$1')
+       .replace(/^[\s,.!?·/~-]+|[\s,/·~-]+$/g, '').trim();
+  const bare = s.replace(/[.,!?~·]/g, '').trim();
+  if (!bare || ONLY_RE.test(bare)) { if (bare) removed.push(s); s = ''; }
+  return { text: s, removed: removed.filter(Boolean) };
+}
 // </pure>
 
 const $ = id => document.getElementById(id);
@@ -260,8 +294,28 @@ async function decideBreak(line, startedAt) {
 }
 
 let writing = Promise.resolve();        // 줄을 쓰는 일은 한 번에 하나씩, 말한 순서대로
-function handleText(text, startedAt = Date.now(), endedAt = Date.now()) {
+// 버린 헛것 문장을 보여주고, 실제로 한 말이었다면 [그래도 넣기]로 살릴 수 있게 한다
+let dropped = null;
+function showDropped(info, whole = true) {   // whole: 통째로 버렸으면 [그래도 넣기]를 보여줌
+  dropped = info && whole ? info : null;
+  $('dropInfo').style.display = info ? 'flex' : 'none';
+  $('forceAdd').style.display = dropped ? '' : 'none';
+  if (info) $('dropText').textContent = `🗑 헛것 같아서 ${whole ? '버렸어요' : '이 부분만 뺐어요'}: "${info.removed.join(' ')}"`;
+}
+
+function handleText(text, startedAt = Date.now(), endedAt = Date.now(), force = false) {
   writing = writing.then(async () => {
+    showDropped(null);
+    if (!force) {
+      const c = cleanHallucination(text);
+      if (!c.text) {
+        if (c.removed.length) { showDropped({ text, startedAt, endedAt, removed: c.removed }); say(''); }
+        else say('알아들은 말이 없어요.');
+        return;
+      }
+      if (c.removed.length) showDropped({ text, startedAt, endedAt, removed: c.removed }, false);
+      text = c.text;
+    }
     if (!text.trim()) { say('알아들은 말이 없어요.'); return; }
     const cmd = commandOf(text);
     if (cmd === 'para') { pendingBreak = true; say('다음 줄 앞에 한 줄 띄울게요.'); return; }
@@ -416,6 +470,7 @@ bodyEl.oninput = () => { save(); markCursor(); };
 bodyEl.onclick = markCursor;
 bodyEl.onkeyup = markCursor;
 $('toEnd').onclick = clearCursor;
+$('forceAdd').onclick = () => { if (dropped) handleText(dropped.text, dropped.startedAt, dropped.endedAt, true); };
 modelEl.onchange = () => {
   store.set('model', modelEl.value);
   if (worker) { worker.terminate(); worker = null; }
