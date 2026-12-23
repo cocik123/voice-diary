@@ -1,6 +1,6 @@
 {
-  "name": "음성 일기",
-  "short_name": "음성 일기",
+  "name": "Daybook",
+  "short_name": "Daybook",
   "description": "말하면 날짜별로 한 줄씩 쌓이는 일기 메모. 음성은 기기 안에서만 처리돼요.",
   "lang": "ko",
   "start_url": "./",
