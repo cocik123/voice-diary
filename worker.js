@@ -35,7 +35,9 @@ async function load(model) {
     const progress_callback = progressReporter('음성 인식 모델');
     processor = await AutoProcessor.from_pretrained(model, { progress_callback });
     tokenizer = await AutoTokenizer.from_pretrained(model, { progress_callback });
-    asr = await WhisperForConditionalGeneration.from_pretrained(model, { dtype: 'q8', device: 'wasm', progress_callback });
+    // 큰 모델(large-v3-turbo)은 4비트(q4)로 줄여야 폰에서 감당할 크기(약 760MB)가 된다. 나머지는 8비트(q8).
+    const dtype = /large/.test(model) ? 'q4' : 'q8';
+    asr = await WhisperForConditionalGeneration.from_pretrained(model, { dtype, device: 'wasm', progress_callback });
     const id = t => tokenizer.model.tokens_to_ids.get(t);
     START = [id('<|startoftranscript|>'), id('<|ko|>'), id('<|transcribe|>'), id('<|notimestamps|>')];
     PREV = id('<|startofprev|>');
